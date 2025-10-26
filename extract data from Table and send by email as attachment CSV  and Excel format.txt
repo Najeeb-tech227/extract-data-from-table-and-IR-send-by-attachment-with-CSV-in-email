@@ -1,0 +1,86 @@
+DECLARE
+    l_sql_text   CLOB;
+    l_export     APEX_DATA_EXPORT.t_export;
+    l_blob       BLOB;
+        l_mail_id number;
+            l_zip_file    BLOB;
+
+BEGIN
+    -- 1. Get the SQL source dynamically from current page's Interactive Report
+    -- SELECT SQL_QUERY
+    --   INTO l_sql_text
+    --   FROM apex_application_page_ir
+    --  WHERE application_id = :APP_ID
+    --    AND page_id        = :APP_PAGE_ID
+    --    FETCH FIRST 1 ROWS ONLY;
+
+    -- 2. Generate CSV using that query
+    l_export := APEX_DATA_EXPORT.export (
+        p_context => APEX_EXEC.OPEN_QUERY_CONTEXT(
+                        p_location  => APEX_EXEC.c_location_local_db,
+                        p_sql_query => 'select 
+    "ATTACHMENT_ID",
+    "ATTACHMENT_NAME",
+    "MIME_TYPE1",
+    "FILE_TYPE1",
+    sys.dbms_lob.getlength("FILE_BLOB1") as "FILE_BLOB1",
+    "MIME_TYPE2",
+    "FILE_TYPE2",
+    sys.dbms_lob.getlength("FILE_BLOB2") as "FILE_BLOB2"
+from "MULTIFILE_UPLOAD"'),
+        p_format  => APEX_DATA_EXPORT.c_format_csv
+    );
+
+   -- If the export is delivered as BLOB
+  IF NOT l_export.as_clob THEN
+    l_blob := l_export.content_blob;
+  ELSE
+    -- If it ended as CLOB you may convert to blob or handle differently
+    -- e.g. use UTL_RAW.CAST_TO_RAW + DBMS_LOB.CONVERTTOBLOB etc
+    NULL;  -- handle accordingly
+  END IF;
+
+    APEX_ZIP.ADD_FILE(
+                p_zipped_blob => l_zip_file,
+                -- p_file_name   => l_export.file_name || '_2.' || l_export.mime_type||'.csv',
+                p_file_name   => l_export.file_name,
+
+                p_content     => l_blob
+            );
+     -- Finalize the zip (official step)
+    APEX_ZIP.FINISH(p_zipped_blob => l_zip_file);
+    
+    
+    -- 3. Send CSV to email (replace with your real email)
+    
+
+
+    l_mail_id := APEX_MAIL.SEND(
+        p_to        => 'najeeb.khan.1994.04.01@gmail.com',
+        p_from      => 'no-reply@apex.oracle.com',
+        p_subj      => 'Report Export (Dynamic Query)',
+        p_body      => 'Attached CSV file generated dynamically.'
+    );
+
+    -- Attach the ZIP file
+    APEX_MAIL.ADD_ATTACHMENT(
+        p_mail_id    => l_mail_id,
+    --     p_attachment => l_blob,
+    --    p_filename => 'data.csv',
+	-- 	p_mime_type => 'text/csv'
+     p_attachment => l_zip_file,
+        p_filename   => 'attachments.zip',
+        p_mime_type  => 'application/zip'
+    );
+
+    -- Push mail to mail queue
+    APEX_MAIL.PUSH_QUEUE;
+    
+    EXCEPTION
+    WHEN OTHERS THEN
+        APEX_ERROR.ADD_ERROR(
+            p_message          => 'Error zipping or sending mail: ' || SQLERRM,
+            p_display_location => apex_error.c_inline_in_notification
+        );
+
+END;
